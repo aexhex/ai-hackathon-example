@@ -4,8 +4,10 @@
 неверный ответ ученика — результат одной конкретной типичной ошибки. Тексты
 разбора — шаблоны на русском и казахском в стиле эталонов train.csv.
 Записи, где разбор выдаёт верный ответ (app.leak.leaks_answer), отбрасываются.
+Темы второй волны — в more_math_physics.py и more_chem_informatics.py;
+отложенные темы (holdout.py) в обучение не входят.
 
-    python data/synth/gen_synth.py            # -> data/synth.csv
+    python data/synth/gen_synth.py            # -> data/synth.csv, data/holdout.csv
 """
 from __future__ import annotations
 
@@ -19,26 +21,12 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from app.leak import is_same_answer, leaks_answer  # noqa: E402
+from data.synth import holdout, more_chem_informatics, more_math_physics  # noqa: E402
+from data.synth.common import ROUND_KK, ROUND_RU, fmt, item  # noqa: E402
 
 SEED = 2026
 PER_GENERATOR = 22          # половина ru, половина kk
 CORRECT_SHARE = 0.3         # как в train.csv (589 из 2000)
-ROUND_RU = " Ответ округлите до сотых."
-ROUND_KK = " Жауабын жүздікке дейін дөңгелектеңіз."
-
-
-def fmt(x: float) -> str:
-    if abs(x - round(x)) < 1e-9:
-        return str(int(round(x)))
-    digits = 2 if abs(x) >= 0.005 else 1 - math.floor(math.log10(abs(x)))   # 0,002, а не «0,»
-    return f"{x:.{digits}f}".rstrip("0").rstrip(".").replace(".", ",")   # как в train.csv: 3,2, а не 3,20
-
-
-def item(subject, level, topic, error_type, correct, wrong, ru, kk):
-    """ru/kk: dict(task, diag, hints, check, ok_diag, ok_hints, ok_check)."""
-    return dict(subject=subject, level=level, topic=topic, error_type=error_type,
-                correct=fmt(correct) if not isinstance(correct, str) else correct,
-                wrong=fmt(wrong) if not isinstance(wrong, str) else wrong, ru=ru, kk=kk)
 
 
 # ------------------------------------------------------------------ математика
@@ -564,6 +552,7 @@ GENERATORS: list[Callable] = [
     uniform_acceleration, liquid_pressure, kinetic_energy, heat_quantity, friction_newton, electric_power,
     molar_mass, solution_fraction, gas_volume_stp, molar_concentration, product_yield,
     to_binary, bits_per_symbol, transfer_time, loop_count, binary_to_decimal,
+    *more_math_physics.GENERATORS, *more_chem_informatics.GENERATORS,
 ]
 
 
@@ -586,10 +575,10 @@ def to_row(g: dict, lang: str, student_right: bool) -> dict | None:
     return row
 
 
-def generate(seed: int = SEED) -> list[dict]:
+def generate(seed: int = SEED, generators: list[Callable] = GENERATORS, prefix: str = "s") -> list[dict]:
     r = random.Random(seed)
     rows, seen = [], set()
-    for gen in GENERATORS:
+    for gen in generators:
         made, tries = 0, 0
         while made < PER_GENERATOR and tries < PER_GENERATOR * 20:
             tries += 1
@@ -604,20 +593,21 @@ def generate(seed: int = SEED) -> list[dict]:
             rows.append(row)
             made += 1
     for i, row in enumerate(rows, 1):
-        row["id"] = f"s{i}"
+        row["id"] = f"{prefix}{i}"
     return rows
 
 
 def main() -> None:
-    rows = generate()
-    out = ROOT / "data" / "synth.csv"
     fields = ["id", "subject", "level", "topic", "language", "task", "correct_answer", "student_answer",
               "is_correct", "error_type", "ref_diagnosis", "ref_hints", "ref_check"]
-    with out.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(rows)
-    print(f"{len(rows)} записей -> {out}")
+    datasets = (("synth.csv", generate()), ("holdout.csv", generate(generators=holdout.GENERATORS, prefix="h")))
+    for name, rows in datasets:
+        out = ROOT / "data" / name
+        with out.open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            w.writerows(rows)
+        print(f"{len(rows)} записей -> {out}")
 
 
 if __name__ == "__main__":

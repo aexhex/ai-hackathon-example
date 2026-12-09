@@ -131,19 +131,46 @@ def test_schema_caps_string_lengths_so_json_always_closes():
     assert worst_case_chars < LlamaCppBackend().max_tokens * 3   # ~3 символа на токен
 
 
+def _synthetic_sets():
+    from data.synth import holdout
+    from data.synth.gen_synth import generate
+    return {"synth.csv": generate(), "holdout.csv": generate(generators=holdout.GENERATORS, prefix="h")}
+
+
 def test_synthetic_data_is_valid_and_never_leaks():
+    import json
     from app.leak import is_same_answer, leaks_answer
     from app.tutor import reference_json
-    from data.synth.gen_synth import generate
 
-    rows = generate()
-    assert len(rows) >= 400
-    assert {r["language"] for r in rows} == {"ru", "kk"}
-    for r in rows:
-        assert 2 <= len(r["ref_hints"].split("|")) <= 4
-        if r["is_correct"] == "false":
-            assert not is_same_answer(r["student_answer"], r["correct_answer"])
-            assert not leaks_answer(reference_json(r), r["correct_answer"], r["task"])
+    sets = _synthetic_sets()
+    assert len(sets["synth.csv"]) >= 1000 and len(sets["holdout.csv"]) >= 100
+    for rows in sets.values():
+        assert {r["language"] for r in rows} == {"ru", "kk"}
+        for r in rows:
+            assert 2 <= len(json.loads(reference_json(r))["hint_steps"]) <= 4, r["id"]
+            if r["is_correct"] == "false":
+                assert not is_same_answer(r["student_answer"], r["correct_answer"]), r["id"]
+                assert not leaks_answer(reference_json(r), r["correct_answer"], r["task"]), r["id"]
+
+
+def test_synthetic_and_holdout_topics_are_new():
+    # отложенные темы — честная проверка: их нет ни в train.csv, ни в обучающей синтетике
+    import csv
+    with open("data/train.csv", encoding="utf-8") as f:
+        known = {r["topic"] for r in csv.DictReader(f)}
+    sets = _synthetic_sets()
+    synth = {r["topic"] for r in sets["synth.csv"]}
+    held = {r["topic"] for r in sets["holdout.csv"]}
+    assert len(synth) == 48 and len(held) == 6
+    assert not synth & known and not held & known and not held & synth
+
+
+def test_committed_synthetic_csv_matches_generator():
+    import csv
+    for name, rows in _synthetic_sets().items():
+        with open(f"data/{name}", encoding="utf-8") as f:
+            on_disk = [(r["id"], r["task"], r["student_answer"]) for r in csv.DictReader(f)]
+        assert on_disk == [(r["id"], r["task"], r["student_answer"]) for r in rows], name
 
 
 def test_reference_hints_keep_absolute_value_bars():
@@ -160,7 +187,7 @@ def test_every_reference_has_two_or_more_hints():
     import csv
     import json
     from app.tutor import reference_json
-    for name in ("train.csv", "check.csv", "synth.csv"):
+    for name in ("train.csv", "check.csv", "synth.csv", "holdout.csv"):
         with open(f"data/{name}", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 assert len(json.loads(reference_json(row))["hint_steps"]) >= 2, (name, row["id"])
@@ -173,3 +200,16 @@ def test_synthetic_numbers_keep_small_values():
     for r in generate():
         assert not r["student_answer"].endswith(","), r["id"]
         assert not r["correct_answer"].endswith(","), r["id"]
+
+
+def test_archimedes_answer_matches_numbers_in_task():
+    # объём 0,005 м³ печатался как «0,01», а ответ считался от 0,005
+    import csv
+    import re
+    with open("data/synth.csv", encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if r["topic"] == "сила Архимеда" and r["language"] == "ru"]
+    assert rows
+    for r in rows:
+        vol = float(re.search(r"объёмом ([\d,]+) м³", r["task"]).group(1).replace(",", "."))
+        rho = float(re.search(r"— (\d+) кг/м³\. Найдите", r["task"]).group(1))
+        assert abs(float(r["correct_answer"].replace(",", ".")) - rho * 10 * vol) < 1e-6, r["id"]
