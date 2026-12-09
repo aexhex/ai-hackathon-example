@@ -119,3 +119,13 @@ def test_llamacpp_request_uses_json_schema_and_timeout():
     assert schema["properties"]["hint_steps"]["minItems"] == 2
     assert schema["properties"]["hint_steps"]["maxItems"] == 4
     assert sent["timeout"] < 30
+
+
+def test_schema_caps_string_lengths_so_json_always_closes():
+    # Без предела длины модель упиралась в max_tokens посреди строки, и JSON обрывался.
+    props = RESPONSE_SCHEMA["properties"]
+    caps = [props["diagnosis"]["maxLength"], props["hint_steps"]["items"]["maxLength"],
+            props["check_question"]["maxLength"]]
+    assert all(cap >= 150 for cap in caps)   # эталоны: до 124 символов
+    worst_case_chars = caps[0] + 4 * caps[1] + caps[2]
+    assert worst_case_chars < LlamaCppBackend().max_tokens * 3   # ~3 символа на токен

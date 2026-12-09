@@ -29,13 +29,15 @@ MIN_HINTS, MAX_HINTS = 2, 4
 LLAMA_TIMEOUT_S = float(os.getenv("LLAMA_TIMEOUT", "25"))
 
 # llama-server превращает схему в грамматику: модель физически не может выдать сломанный JSON.
+# Пределы длины с запасом над эталонами train.csv (до 124 символов): без них модель
+# упиралась в max_tokens посреди строки, и JSON обрывался.
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
-        "diagnosis": {"type": "string"},
-        "hint_steps": {"type": "array", "items": {"type": "string"},
+        "diagnosis": {"type": "string", "maxLength": 200},
+        "hint_steps": {"type": "array", "items": {"type": "string", "maxLength": 150},
                        "minItems": MIN_HINTS, "maxItems": MAX_HINTS},
-        "check_question": {"type": "string"},
+        "check_question": {"type": "string", "maxLength": 160},
     },
     "required": ["diagnosis", "hint_steps", "check_question"],
     "additionalProperties": False,
@@ -228,7 +230,8 @@ class LlamaCppBackend:
 
         self.requests = requests
         self.url = os.getenv("LLAMA_URL", "http://127.0.0.1:8081") + "/v1/chat/completions"
-        self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
+        # с запасом под худший случай схемы (200 + 4·150 + 160 символов)
+        self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "384"))
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
         resp = self.requests.post(self.url, timeout=LLAMA_TIMEOUT_S, json={
