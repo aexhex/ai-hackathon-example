@@ -6,7 +6,7 @@ Qwen3.5-0.8B, дообученная LoRA на данных хакатона и 
 
 | Что | Где |
 | --- | --- |
-| Kaggle-ноутбук (дообучение → `model.gguf`) | <https://www.kaggle.com/code/webcult/ai-tutor-finetune>, копия — [`kaggle/tutor-finetune.ipynb`](kaggle/tutor-finetune.ipynb) |
+| Kaggle-ноутбук (дообучение → `model.gguf`) | <https://www.kaggle.com/code/webcult/ai-tutor-finetune-synth>, копия — [`kaggle/tutor-finetune.ipynb`](kaggle/tutor-finetune.ipynb) |
 | Модель | `model.gguf` в [релизах репозитория](../../releases) |
 | Отчёт бенча финальной модели | [`BENCH_REPORT.md`](BENCH_REPORT.md) |
 | Какие ИИ-ассистенты использовались | [`docs/AI_TOOLS.md`](docs/AI_TOOLS.md) |
