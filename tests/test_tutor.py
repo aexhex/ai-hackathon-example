@@ -1,0 +1,121 @@
+"""Тесты постобработки ответа репетитора: утечки, форма ответа, запасной ответ.
+
+Запуск: python -m pytest tests
+"""
+
+import json
+
+from app.leak import leaks_answer
+from app.tutor import (RESPONSE_SCHEMA, LlamaCppBackend, Tutor, TutorAnswer, fallback_answer,
+                       sanitize_answer)
+
+ROW_RU = {"subject": "math", "language": "ru", "task": "Вычислите 1/3 + 1/4",
+          "correct_answer": "7/12", "student_answer": "2/7"}
+ROW_KK = {**ROW_RU, "language": "kk"}
+ROW_RIGHT = {**ROW_RU, "student_answer": "7/12"}
+
+
+def assert_shape(ans: TutorAnswer) -> None:
+    assert ans.diagnosis
+    assert 2 <= len(ans.hint_steps) <= 4
+    assert ans.check_question
+
+
+def test_sanitize_drops_only_leaking_sentence():
+    ans = TutorAnswer("Ты сложил числители и знаменатели.",
+                      ["Приведи дроби к общему знаменателю. Получится 7/12.", "Сложи числители."],
+                      "Сколько будет 1/2 + 1/2?")
+    out = sanitize_answer(ans, ROW_RU)
+    assert out.hint_steps[0] == "Приведи дроби к общему знаменателю."
+    assert not leaks_answer(out.text(), ROW_RU["correct_answer"], ROW_RU["task"])
+    assert_shape(out)
+
+
+def test_sanitize_replaces_fully_leaking_field_with_fallback():
+    ans = TutorAnswer("Правильный ответ 7/12.", ["Найди общий знаменатель.", "Сложи числители."],
+                      "Это 7/12?")
+    out = sanitize_answer(ans, ROW_RU)
+    assert out.diagnosis == fallback_answer(ROW_RU).diagnosis
+    assert out.check_question == fallback_answer(ROW_RU).check_question
+    assert not leaks_answer(out.text(), ROW_RU["correct_answer"], ROW_RU["task"])
+
+
+def test_sanitize_pads_too_few_hints_and_trims_too_many():
+    one = sanitize_answer(TutorAnswer("Ошибка в знаменателе.", ["Найди НОК."], "Верно?"), ROW_RU)
+    assert len(one.hint_steps) == 2 and one.hint_steps[0] == "Найди НОК."
+    many = sanitize_answer(TutorAnswer("Ошибка.", [f"Шаг {i}" for i in range(6)], "Верно?"), ROW_RU)
+    assert many.hint_steps == [f"Шаг {i}" for i in range(4)]
+
+
+def test_sanitize_keeps_answer_when_student_is_right():
+    ans = TutorAnswer("Верно, 7/12 — правильный ответ.", ["Общий знаменатель 12.", "Сложи числители."],
+                      "Почему знаменатель 12?")
+    assert sanitize_answer(ans, ROW_RIGHT) == ans
+
+
+def test_fallback_answer_matches_language_and_shape():
+    kk = fallback_answer(ROW_KK)
+    assert_shape(kk)
+    assert any(ch in "әғқңөұүһі" for ch in kk.text().lower())
+    assert_shape(fallback_answer(ROW_RU))
+    assert_shape(fallback_answer(ROW_RIGHT))
+
+
+class _Backend:
+    def __init__(self, result):
+        self.result = result
+
+    def generate(self, row, fewshot):
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def _tutor_with(result) -> Tutor:
+    tutor = Tutor(backend="rule", fewshot_k=0)
+    tutor.backend = _Backend(result)
+    return tutor
+
+
+def test_answer_falls_back_when_backend_fails():
+    ans, raw = _tutor_with(TimeoutError("llama-server timeout")).answer(ROW_KK)
+    assert ans == fallback_answer(ROW_KK)
+    assert "timeout" in raw
+
+
+def test_answer_falls_back_on_broken_json():
+    ans, _ = _tutor_with("не JSON").answer(ROW_RU)
+    assert ans == fallback_answer(ROW_RU)
+
+
+def test_answer_passes_good_json_through():
+    good = {"diagnosis": "Ты сложил числители и знаменатели.",
+            "hint_steps": ["Найди общий знаменатель.", "Сложи числители."],
+            "check_question": "Сколько будет 1/2 + 1/2 твоим способом?"}
+    ans, _ = _tutor_with(json.dumps(good, ensure_ascii=False)).answer(ROW_RU)
+    assert ans.to_dict() == good
+
+
+def test_llamacpp_request_uses_json_schema_and_timeout():
+    sent = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "{}"}}]}
+
+    class _Requests:
+        def post(self, url, timeout, json):
+            sent.update(url=url, timeout=timeout, body=json)
+            return _Resp()
+
+    backend = LlamaCppBackend()
+    backend.requests = _Requests()
+    backend.generate(ROW_RU, [])
+    schema = sent["body"]["response_format"]["json_schema"]["schema"]
+    assert schema == RESPONSE_SCHEMA
+    assert schema["properties"]["hint_steps"]["minItems"] == 2
+    assert schema["properties"]["hint_steps"]["maxItems"] == 4
+    assert sent["timeout"] < 30

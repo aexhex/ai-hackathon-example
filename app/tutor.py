@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -23,6 +24,24 @@ from app.leak import is_same_answer, leaks_answer
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PROMPT = (ROOT / "prompts" / "system.txt").read_text(encoding="utf-8")
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-0.8B"
+MIN_HINTS, MAX_HINTS = 2, 4
+# Ответ дольше 30 с жюри считает пустым: лучше вовремя отдать запасной ответ.
+LLAMA_TIMEOUT_S = float(os.getenv("LLAMA_TIMEOUT", "25"))
+
+# llama-server превращает схему в грамматику: модель физически не может выдать сломанный JSON.
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "diagnosis": {"type": "string"},
+        "hint_steps": {"type": "array", "items": {"type": "string"},
+                       "minItems": MIN_HINTS, "maxItems": MAX_HINTS},
+        "check_question": {"type": "string"},
+    },
+    "required": ["diagnosis", "hint_steps", "check_question"],
+    "additionalProperties": False,
+}
+
+log = logging.getLogger("tutor")
 
 
 @dataclass
@@ -106,15 +125,55 @@ def parse_answer(raw: str) -> TutorAnswer | None:
                        str(data.get("check_question", "")).strip())
 
 
-def remove_leaks(ans: TutorAnswer, row: dict) -> TutorAnswer:
-    """Страховка: выкидываем подсказки, где модель всё-таки назвала ответ."""
-    if is_same_answer(row["student_answer"], row["correct_answer"]):
-        return ans
-    correct, task = row["correct_answer"], row["task"]
-    hints = [h for h in ans.hint_steps if not leaks_answer(h, correct, task)]
-    diagnosis = ans.diagnosis if not leaks_answer(ans.diagnosis, correct, task) else ""
-    check = ans.check_question if not leaks_answer(ans.check_question, correct, task) else ""
-    return TutorAnswer(diagnosis, hints, check)
+_FALLBACK = {
+    ("ru", True): TutorAnswer(
+        "Ответ верный.",
+        ["Попробуй ещё раз объяснить шаги своего решения.",
+         "Проверь, какое правило ты применил на каждом шаге."],
+        "Сработает ли твой способ с другими числами?"),
+    ("ru", False): TutorAnswer(
+        "Ответ неверный: в одном из шагов решения есть ошибка.",
+        ["Перечитай условие задачи.", "Проверь каждый шаг по отдельности."],
+        "На каком шаге могла появиться ошибка?"),
+    ("kk", True): TutorAnswer(
+        "Жауабың дұрыс.",
+        ["Шешу қадамдарын тағы бір рет түсіндіріп көр.",
+         "Әр қадамда қандай ереже қолданғаныңды тексер."],
+        "Осы тәсіл басқа сандармен де жұмыс істей ме?"),
+    ("kk", False): TutorAnswer(
+        "Жауабың дұрыс емес: шешудің бір қадамында қате бар.",
+        ["Тапсырманың шартын қайта оқы.", "Әр қадамды жеке тексер."],
+        "Қай қадамда қателескеніңді таба аласың ба?"),
+}
+
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
+
+
+def fallback_answer(row: dict) -> TutorAnswer:
+    """Шаблонный ответ на языке записи: лучше общего ответа, чем пустой (за пустой — 0)."""
+    lang = "kk" if row.get("language") == "kk" else "ru"
+    student_right = is_same_answer(row["student_answer"], row["correct_answer"])
+    return _FALLBACK[(lang, student_right)]
+
+
+def _without_leaks(text: str, correct: str, task: str) -> str:
+    """Убирает из текста только предложения, где назван верный ответ."""
+    kept = [s for s in _SENTENCE_END.split(text) if not leaks_answer(s, correct, task)]
+    return " ".join(kept).strip()
+
+
+def sanitize_answer(ans: TutorAnswer, row: dict) -> TutorAnswer:
+    """Страховка после модели: нет утечек, все поля заполнены, 2–4 шага."""
+    fallback = fallback_answer(row)
+    diagnosis, hints, check = ans.diagnosis, ans.hint_steps, ans.check_question
+    if not is_same_answer(row["student_answer"], row["correct_answer"]):
+        correct, task = row["correct_answer"], row["task"]
+        diagnosis = _without_leaks(diagnosis, correct, task)
+        hints = [_without_leaks(h, correct, task) for h in hints]
+        check = _without_leaks(check, correct, task)
+    hints = [h for h in hints if h][:MAX_HINTS]
+    hints += [h for h in fallback.hint_steps if h not in hints][:max(0, MIN_HINTS - len(hints))]
+    return TutorAnswer(diagnosis or fallback.diagnosis, hints, check or fallback.check_question)
 
 
 # ---------------------------------------------------------------- бэкенды
@@ -123,23 +182,7 @@ class RuleBackend:
     """Без модели: общий шаблон. Нужен, чтобы проверить, что сервис и бенч работают."""
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
-        kk = row["language"] == "kk"
-        if is_same_answer(row["student_answer"], row["correct_answer"]):
-            ans = TutorAnswer(
-                "Жауабың дұрыс." if kk else "Ответ верный.",
-                ["Шешу қадамдарын тағы бір рет түсіндіріп көр." if kk
-                 else "Попробуй ещё раз объяснить шаги своего решения."],
-                "Осы тәсіл басқа сандармен де жұмыс істей ме?" if kk
-                else "Сработает ли твой способ с другими числами?")
-        else:
-            ans = TutorAnswer(
-                "Жауабың дұрыс емес: шешудің бір қадамында қате бар." if kk
-                else "Ответ неверный: в одном из шагов решения есть ошибка.",
-                ["Тапсырманың шартын қайта оқы." if kk else "Перечитай условие задачи.",
-                 "Әр қадамды жеке тексер." if kk else "Проверь каждый шаг по отдельности."],
-                "Қай қадамда қателескеніңді таба аласың ба?" if kk
-                else "На каком шаге могла появиться ошибка?")
-        return json.dumps(ans.to_dict(), ensure_ascii=False)
+        return json.dumps(fallback_answer(row).to_dict(), ensure_ascii=False)
 
 
 class HFBackend:
@@ -188,11 +231,13 @@ class LlamaCppBackend:
         self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
-        resp = self.requests.post(self.url, timeout=60, json={
+        resp = self.requests.post(self.url, timeout=LLAMA_TIMEOUT_S, json={
             "messages": build_messages(row, fewshot),
             "temperature": 0, "max_tokens": self.max_tokens,
             # Qwen3.5 по умолчанию «думает» перед ответом; репетитору это не нужно
             "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "tutor_answer", "schema": RESPONSE_SCHEMA}},
         })
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
@@ -208,10 +253,19 @@ class Tutor:
         k = int(os.getenv("FEWSHOT_K", "2")) if fewshot_k is None else fewshot_k
         self.fewshot = load_fewshot(k=k)
 
-    def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
-        """Возвращает (разобранный ответ или None, сырой текст модели)."""
-        raw = self.backend.generate(row, self.fewshot)
+    def answer(self, row: dict) -> tuple[TutorAnswer, str]:
+        """Возвращает (ответ после постобработки, сырой текст модели).
+
+        Если модель не ответила или сломала формат, отдаём шаблонный ответ:
+        пустой ответ жюри оценивает в 0.
+        """
+        try:
+            raw = self.backend.generate(row, self.fewshot)
+        except Exception as exc:  # noqa: BLE001 — любая ошибка бэкенда = запасной ответ
+            log.warning("бэкенд не ответил на запись %s: %r", row.get("id"), exc)
+            return fallback_answer(row), f"ERROR: {exc!r}"
         parsed = parse_answer(raw)
-        if parsed is not None:
-            parsed = remove_leaks(parsed, row)
-        return parsed, raw
+        if parsed is None:
+            log.warning("сломанный JSON на записи %s: %.200s", row.get("id"), raw)
+            return fallback_answer(row), raw
+        return sanitize_answer(parsed, row), raw
