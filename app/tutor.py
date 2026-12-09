@@ -27,6 +27,7 @@ DEFAULT_MODEL_ID = "Qwen/Qwen3.5-0.8B"
 MIN_HINTS, MAX_HINTS = 2, 4
 # Ответ дольше 30 с жюри считает пустым: лучше вовремя отдать запасной ответ.
 LLAMA_TIMEOUT_S = float(os.getenv("LLAMA_TIMEOUT", "25"))
+HINT_SEPARATOR = re.compile(r"\s\|\s")
 
 # llama-server превращает схему в грамматику: модель физически не может выдать сломанный JSON.
 # Пределы длины с запасом над эталонами train.csv (до 124 символов): без них модель
@@ -94,7 +95,8 @@ def user_message(row: dict) -> str:
 def reference_json(row: dict) -> str:
     return json.dumps({
         "diagnosis": row["ref_diagnosis"],
-        "hint_steps": [s.strip() for s in row["ref_hints"].split("|") if s.strip()],
+        # шаги разделены « | »; голый | — часть текста (|z|, |ΔH|)
+        "hint_steps": [s.strip() for s in HINT_SEPARATOR.split(row["ref_hints"]) if s.strip()],
         "check_question": row["ref_check"],
     }, ensure_ascii=False)
 

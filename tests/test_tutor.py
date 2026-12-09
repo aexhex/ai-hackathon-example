@@ -144,3 +144,23 @@ def test_synthetic_data_is_valid_and_never_leaks():
         if r["is_correct"] == "false":
             assert not is_same_answer(r["student_answer"], r["correct_answer"])
             assert not leaks_answer(reference_json(r), r["correct_answer"], r["task"])
+
+
+def test_reference_hints_keep_absolute_value_bars():
+    # шаги разделены « | », а |z| и |ΔH| — часть текста шага (82 эталона train.csv)
+    import json
+    from app.tutor import reference_json
+    row = {"ref_diagnosis": "d", "ref_check": "c",
+           "ref_hints": "|a + bi| = √(a² + b²) | Раскрывать скобки в степени не нужно"}
+    assert json.loads(reference_json(row))["hint_steps"] == [
+        "|a + bi| = √(a² + b²)", "Раскрывать скобки в степени не нужно"]
+
+
+def test_every_reference_has_two_or_more_hints():
+    import csv
+    import json
+    from app.tutor import reference_json
+    for name in ("train.csv", "check.csv", "synth.csv"):
+        with open(f"data/{name}", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                assert len(json.loads(reference_json(row))["hint_steps"]) >= 2, (name, row["id"])
