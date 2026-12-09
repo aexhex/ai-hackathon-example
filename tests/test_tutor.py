@@ -129,3 +129,18 @@ def test_schema_caps_string_lengths_so_json_always_closes():
     assert all(cap >= 150 for cap in caps)   # эталоны: до 124 символов
     worst_case_chars = caps[0] + 4 * caps[1] + caps[2]
     assert worst_case_chars < LlamaCppBackend().max_tokens * 3   # ~3 символа на токен
+
+
+def test_synthetic_data_is_valid_and_never_leaks():
+    from app.leak import is_same_answer, leaks_answer
+    from app.tutor import reference_json
+    from data.synth.gen_synth import generate
+
+    rows = generate()
+    assert len(rows) >= 400
+    assert {r["language"] for r in rows} == {"ru", "kk"}
+    for r in rows:
+        assert 2 <= len(r["ref_hints"].split("|")) <= 4
+        if r["is_correct"] == "false":
+            assert not is_same_answer(r["student_answer"], r["correct_answer"])
+            assert not leaks_answer(reference_json(r), r["correct_answer"], r["task"])
