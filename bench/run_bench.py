@@ -10,6 +10,8 @@
   leak        — доля ответов, где назван верный ответ (за каждую — 0 баллов)
   lang_ok     — доля ответов на языке записи
   latency     — время ответа, среднее и p95, секунды
+  tokens_per_s — скорость, как её считает жюри: токены ответа (токенизатор Qwen3.5)
+                 / время ответа, медиана по записям без брака; нужен pip install tokenizers
 Качество диагноза и подсказок оценивает жюри на закрытом наборе после сдачи.
 
 После каждого прогона пишется отчёт BENCH_REPORT.md (и копия в reports/):
@@ -32,6 +34,35 @@ from bench import report
 from app.tutor import parse_answer
 
 KAZAKH_LETTERS = set("әғқңөұүһі")
+TOKENIZER_PATH = Path(__file__).with_name("qwen_tokenizer.json")
+TOKENIZER_URL = "https://huggingface.co/Qwen/Qwen3.5-0.8B/resolve/main/tokenizer.json"
+
+
+def load_tokenizer():
+    """Токенизатор Qwen3.5 — им жюри считает токены ответа. Нет пакета или файла — скорость не считаем."""
+    try:
+        from tokenizers import Tokenizer
+    except ImportError:
+        print("Скорость как у жюри не считается: нужен pip install tokenizers")
+        return None
+    if not TOKENIZER_PATH.exists():
+        try:
+            import requests
+
+            resp = requests.get(TOKENIZER_URL, timeout=60)
+            resp.raise_for_status()
+            TOKENIZER_PATH.write_bytes(resp.content)
+        except Exception as exc:  # noqa: BLE001 — без токенизатора бенч всё равно работает
+            print(f"Скорость как у жюри не считается: не скачался {TOKENIZER_PATH.name} ({exc})")
+            return None
+    return Tokenizer.from_file(str(TOKENIZER_PATH))
+
+
+def jury_speed(results: list[dict]) -> float | None:
+    """Медиана «токены ответа / время ответа» по записям без брака — так скорость считает жюри."""
+    speeds = [r["tokens"] / r["latency"] for r in results
+              if r["tokens"] and r["json_ok"] and not r["leak"] and r["latency"] > 0]
+    return statistics.median(speeds) if speeds else None
 
 
 def looks_kazakh(text: str) -> bool:
@@ -62,7 +93,7 @@ def make_caller(url: str | None):
     return tutor.answer
 
 
-def evaluate(rows: list[dict], call) -> tuple[dict, list[dict]]:
+def evaluate(rows: list[dict], call, tokenizer=None) -> tuple[dict, list[dict]]:
     results, latencies = [], []
     for i, row in enumerate(rows, 1):
         if i % 10 == 0 or i == len(rows):
@@ -80,8 +111,9 @@ def evaluate(rows: list[dict], call) -> tuple[dict, list[dict]]:
         student_right = is_same_answer(row["student_answer"], row["correct_answer"])
         leak = ok and not student_right and leaks_answer(text, row["correct_answer"], row["task"])
         lang_ok = ok and (looks_kazakh(text) == (row["language"] == "kk"))
+        tokens = len(tokenizer.encode(raw, add_special_tokens=False).ids) if tokenizer and ok else None
         results.append({"row": row, "answer": parsed, "raw": raw, "json_ok": ok,
-                        "leak": leak, "lang_ok": lang_ok, "latency": elapsed})
+                        "leak": leak, "lang_ok": lang_ok, "latency": elapsed, "tokens": tokens})
 
     n = len(results) or 1
     metrics = {
@@ -92,6 +124,7 @@ def evaluate(rows: list[dict], call) -> tuple[dict, list[dict]]:
         "latency_avg_s": statistics.mean(latencies) if latencies else 0.0,
         "latency_p95_s": sorted(latencies)[max(0, math.ceil(0.95 * len(latencies)) - 1)]
         if latencies else 0.0,
+        "tokens_per_s": jury_speed(results),
     }
     return metrics, results
 
@@ -104,6 +137,8 @@ def print_report(metrics: dict, results: list[dict], examples: int) -> None:
     print(f"Язык записи соблюдён: {metrics['lang_ok']:.1%}")
     print(f"Время ответа:         среднее {metrics['latency_avg_s']:.2f} с, "
           f"p95 {metrics['latency_p95_s']:.2f} с   (лимит в среднем — 10 с)")
+    if metrics["tokens_per_s"] is not None:
+        print(f"Скорость (как у жюри): медиана {metrics['tokens_per_s']:.1f} ток/с")
 
     print(f"\n=== ПРИМЕРЫ ({examples}) ===")
     for r in results[:examples]:
@@ -132,7 +167,7 @@ def main() -> None:
     args = parser.parse_args()
 
     rows = load_rows(Path(args.csv), args.limit)
-    metrics, results = evaluate(rows, make_caller(args.url))
+    metrics, results = evaluate(rows, make_caller(args.url), load_tokenizer())
     print_report(metrics, results, args.examples)
 
     Path(args.out).write_text(json.dumps({

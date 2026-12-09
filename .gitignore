@@ -6,3 +6,4 @@ models/*
 !models/.gitkeep
 *.gguf
 *.safetensors
+bench/qwen_tokenizer.json

@@ -108,6 +108,8 @@ def build(metrics: dict, results: list[dict], *, csv_path: str, url: str | None,
         f"| Язык записи соблюдён | {_pct(metrics['lang_ok'])} | {_mark(metrics['lang_ok'] >= 0.99)} |",
         f"| Время ответа, среднее | {metrics['latency_avg_s']:.2f} с | {_mark(metrics['latency_avg_s'] <= 10)} |",
         f"| Время ответа, p95 | {metrics['latency_p95_s']:.2f} с | {_mark(metrics['latency_p95_s'] <= 30)} |",
+        *([f"| Скорость (как у жюри), медиана | {metrics['tokens_per_s']:.1f} ток/с | — |"]
+          if metrics.get("tokens_per_s") is not None else []),
         "",
         "Нормы из ТЗ: утечек 0, среднее время до 10 с, ответ дольше 30 с считается пустым.",
         "",
