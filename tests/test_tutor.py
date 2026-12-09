@@ -164,3 +164,12 @@ def test_every_reference_has_two_or_more_hints():
         with open(f"data/{name}", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 assert len(json.loads(reference_json(row))["hint_steps"]) >= 2, (name, row["id"])
+
+
+def test_synthetic_numbers_keep_small_values():
+    # 0,002 моль/мл округлялось до «0,» — 12 ответов ученика в synth.csv
+    from data.synth.gen_synth import fmt, generate
+    assert (fmt(3.2), fmt(12.0), fmt(0.002), fmt(2.0004)) == ("3,2", "12", "0,002", "2")
+    for r in generate():
+        assert not r["student_answer"].endswith(","), r["id"]
+        assert not r["correct_answer"].endswith(","), r["id"]

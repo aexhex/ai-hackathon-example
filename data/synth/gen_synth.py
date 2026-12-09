@@ -30,7 +30,8 @@ ROUND_KK = " Жауабын жүздікке дейін дөңгелектеңі
 def fmt(x: float) -> str:
     if abs(x - round(x)) < 1e-9:
         return str(int(round(x)))
-    return f"{x:.2f}".rstrip("0").replace(".", ",")   # как в train.csv: 3,2, а не 3,20
+    digits = 2 if abs(x) >= 0.005 else 1 - math.floor(math.log10(abs(x)))   # 0,002, а не «0,»
+    return f"{x:.{digits}f}".rstrip("0").rstrip(".").replace(".", ",")   # как в train.csv: 3,2, а не 3,20
 
 
 def item(subject, level, topic, error_type, correct, wrong, ru, kk):
