@@ -4,7 +4,8 @@
 неверный ответ ученика — результат одной конкретной типичной ошибки. Тексты
 разбора — шаблоны на русском и казахском в стиле эталонов train.csv.
 Записи, где разбор выдаёт верный ответ (app.leak.leaks_answer), отбрасываются.
-Темы второй волны — в more_math_physics.py и more_chem_informatics.py;
+Темы второй волны — в more_math_physics.py и more_chem_informatics.py, третьей —
+в wave3_math_physics.py и wave3_chem_informatics.py (с вузовскими темами);
 отложенные темы (holdout.py) в обучение не входят.
 
     python data/synth/gen_synth.py            # -> data/synth.csv, data/holdout.csv
@@ -21,7 +22,8 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from app.leak import is_same_answer, leaks_answer  # noqa: E402
-from data.synth import holdout, more_chem_informatics, more_math_physics  # noqa: E402
+from data.synth import (holdout, more_chem_informatics, more_math_physics,  # noqa: E402
+                        wave3_chem_informatics, wave3_math_physics)
 from data.synth.common import ROUND_KK, ROUND_RU, fmt, item  # noqa: E402
 
 SEED = 2026
@@ -553,6 +555,7 @@ GENERATORS: list[Callable] = [
     molar_mass, solution_fraction, gas_volume_stp, molar_concentration, product_yield,
     to_binary, bits_per_symbol, transfer_time, loop_count, binary_to_decimal,
     *more_math_physics.GENERATORS, *more_chem_informatics.GENERATORS,
+    *wave3_math_physics.GENERATORS, *wave3_chem_informatics.GENERATORS,
 ]
 
 

@@ -161,7 +161,7 @@ def test_synthetic_and_holdout_topics_are_new():
     sets = _synthetic_sets()
     synth = {r["topic"] for r in sets["synth.csv"]}
     held = {r["topic"] for r in sets["holdout.csv"]}
-    assert len(synth) == 48 and len(held) == 6
+    assert len(synth) == 73 and len(held) == 6
     assert not synth & known and not held & known and not held & synth
 
 
