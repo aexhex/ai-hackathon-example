@@ -6,8 +6,8 @@
 import json
 
 from app.leak import leaks_answer
-from app.tutor import (RESPONSE_SCHEMA, LlamaCppBackend, Tutor, TutorAnswer, fallback_answer,
-                       sanitize_answer)
+from app.tutor import (RESPONSE_SCHEMA, LlamaCppBackend, Tutor, TutorAnswer, answer_relation,
+                       fallback_answer, sanitize_answer, user_message)
 
 ROW_RU = {"subject": "math", "language": "ru", "task": "Вычислите 1/3 + 1/4",
           "correct_answer": "7/12", "student_answer": "2/7"}
@@ -213,3 +213,24 @@ def test_archimedes_answer_matches_numbers_in_task():
         vol = float(re.search(r"объёмом ([\d,]+) м³", r["task"]).group(1).replace(",", "."))
         rho = float(re.search(r"— (\d+) кг/м³\. Найдите", r["task"]).group(1))
         assert abs(float(r["correct_answer"].replace(",", ".")) - rho * 10 * vol) < 1e-6, r["id"]
+
+
+def test_answer_relation_names_simple_links_between_answers():
+    assert answer_relation("496", "3968") == "в 8 раз больше"        # разряды с единицы в 760₈
+    assert answer_relation("10", "5") == "в 2 раза меньше"
+    assert answer_relation("15", "54") == "в 3,6 раза больше"       # км/ч вместо м/с
+    assert answer_relation("0,15", "150") == "в 1000 раз больше"
+    assert answer_relation("−512", "512") == "другой знак"
+    assert answer_relation("4", "-8") == "другой знак, по модулю в 2 раза больше"
+    assert answer_relation("12", "14") == "на 2 больше"
+    assert answer_relation("0,5", "1/2") == "совпадает"
+    assert answer_relation("7/12", "2/7") is None
+    assert answer_relation("(−2; 2)", "(2; 6)") is None
+    assert answer_relation("0", "5") is None
+
+
+def test_user_message_adds_relation_line_only_when_there_is_one():
+    row = {**ROW_RU, "correct_answer": "496", "student_answer": "3968"}
+    assert user_message(row).endswith("\nОтвет ученика: 3968\nСравнение с верным: в 8 раз больше")
+    assert "Сравнение" not in user_message(ROW_RU)          # у 7/12 и 2/7 простой связи нет
+    assert "496" not in answer_relation("496", "3968")     # сама строка верный ответ не называет

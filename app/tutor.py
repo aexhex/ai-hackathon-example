@@ -17,9 +17,10 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
-from app.leak import is_same_answer, leaks_answer
+from app.leak import _as_number, is_same_answer, leaks_answer
 
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PROMPT = (ROOT / "prompts" / "system.txt").read_text(encoding="utf-8")
@@ -84,12 +85,59 @@ def load_fewshot(path: Path | None = None, k: int = 2) -> list[dict]:
     return picked
 
 
+# Отношения ответа ученика к верному, по которым виден механизм ошибки:
+# лишний или забытый множитель, разряды с единицы (×8 в восьмеричной системе),
+# единицы измерения (×3,6 — км/ч и м/с, ×1000 — кило-).
+_RATIOS = (Fraction(3, 2), *range(2, 21), Fraction(18, 5), 24, 32, 36, 60, 64, 100, 128, 256,
+           360, 1000, 1024, 3600, 10**4, 10**5, 10**6, 10**9)
+
+
+def _number_text(x: Fraction) -> str:
+    return str(x.numerator) if x.denominator == 1 else f"{float(x):g}".replace(".", ",")
+
+
+def _times(x: Fraction) -> str:
+    n = x.numerator
+    if x.denominator != 1 or (n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14)):
+        return "раза"
+    return "раз"
+
+
+def answer_relation(correct: str, student: str) -> str | None:
+    """Как ответ ученика связан с верным: «в 8 раз больше», «другой знак», «на 2 меньше».
+
+    Модель на 0,8B не поделит 3968 на 496 в уме, а по такой связи виден механизм ошибки.
+    Строка идёт только во вход модели: в эталонных разборах её нет, поэтому модель учится
+    по ней выбирать диагноз, а не пересказывать её ученику.
+    """
+    if is_same_answer(student, correct):
+        return "совпадает"
+    c, s = _as_number(correct), _as_number(student)
+    if c is None or s is None or c == 0 or s == 0:
+        return None
+    other_sign = (s < 0) != (c < 0)
+    ratio = abs(s / c)
+    if ratio == 1:
+        return "другой знак" if other_sign else None
+    for k in map(Fraction, _RATIOS):
+        if ratio in (k, 1 / k):
+            side = "больше" if ratio == k else "меньше"
+            text = f"в {_number_text(k)} {_times(k)} {side}"
+            return f"другой знак, по модулю {text}" if other_sign else text
+    diff = s - c
+    if not other_sign and diff.denominator == 1 and abs(diff) <= 2:
+        return f"на {abs(diff)} {'больше' if diff > 0 else 'меньше'}"
+    return None
+
+
 def user_message(row: dict) -> str:
-    return (
+    text = (
         f"Язык: {row['language']}\nПредмет: {row['subject']}\n"
         f"Задача: {row['task']}\nВерный ответ: {row['correct_answer']}\n"
         f"Ответ ученика: {row['student_answer']}"
     )
+    relation = answer_relation(row["correct_answer"], row["student_answer"])
+    return f"{text}\nСравнение с верным: {relation}" if relation else text
 
 
 def reference_json(row: dict) -> str:
