@@ -68,11 +68,19 @@ Qwen3.5-0.8B, дообученная LoRA на данных хакатона и 
 ### Сборка и запуск
 
 ```bash
-# models/model.gguf — из релиза репозитория
+# модель из релиза; SHA-256: 006f6b2a04546f622160cc23908dd96bc314c87f2405356cac5835fe1219e4d4
+curl -L -o models/model.gguf https://github.com/aexhex/ai-hackathon-example/releases/download/v1.1/model.gguf
 make docker-build
 make docker-run          # 8 ГБ RAM, 4 CPU
 make docker-bench        # в другом терминале: метрики и BENCH_REPORT.md
 python -m pytest tests   # тесты постобработки ответа
+```
+
+Образ проверен и командой официального запуска из ТЗ (файловая система только для чтения): сервис готов через 3 с.
+
+```bash
+docker run --rm -p 8000:8000 --cpuset-cpus=0-3 --cpus=4 --memory=8g --memory-swap=8g \
+  --read-only --tmpfs /tmp:size=512m ai-tutor:dev
 ```
 
 Воспроизвести модель: открыть ноутбук в Kaggle (GPU T4, Internet On) → *Run All*; `model.gguf` появится в Output.
