@@ -139,7 +139,7 @@ curl -s localhost:8000/tutor -H 'Content-Type: application/json' -d '{
  "check_question": "Чему равна производная (2x)² по твоей формуле и если сначала раскрыть скобки?"}
 ```
 
-Воспроизвести модель: открыть ноутбук в Kaggle (GPU T4, Internet On) → *Run All*; `model.gguf` появится в Output.
+Воспроизвести модель: открыть ноутбук в Kaggle (GPU T4, Internet On) → *Run All*; `model.gguf` появится в Output. В Output опубликованной версии ноутбука лежит тот же файл, что в релизе v1.1: SHA-256 совпадает (`006f6b2a…`).
 
 ### Ограничения
 
