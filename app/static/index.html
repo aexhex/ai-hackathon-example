@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ИИ-репетитор — демо</title>
+<style>
+  :root { --bg: #f5f6f8; --card: #fff; --ink: #1b1f24; --muted: #5b6470; --line: #d8dde4;
+          --accent: #1f5fd1; --focus: #9cc3ff; --error: #b42318; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 20px; margin-bottom: 16px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+  .examples button { font: inherit; font-size: 15px; padding: 6px 12px; cursor: pointer;
+                     background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; }
+  .examples button:hover { border-color: var(--accent); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  label { display: block; font-weight: 600; font-size: 15px; margin: 14px 0 4px; }
+  label small { font-weight: 400; color: var(--muted); }
+  input, select, textarea { width: 100%; font: inherit; padding: 8px 10px; background: #fff; color: var(--ink);
+                            border: 1px solid var(--line); border-radius: 8px; }
+  textarea { min-height: 88px; resize: vertical; }
+  .primary { margin-top: 18px; font: inherit; font-weight: 600; padding: 10px 22px; cursor: pointer;
+             background: var(--accent); color: #fff; border: 0; border-radius: 8px; }
+  .primary:disabled { opacity: .6; cursor: progress; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+  .result h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+               margin: 18px 0 6px; }
+  .result h2:first-child { margin-top: 0; }
+  .diagnosis { font-size: 20px; margin: 0; }
+  ol { margin: 0; padding-left: 26px; }
+  li + li { margin-top: 4px; }
+  #check { margin: 0; }
+  .meta { color: var(--muted); font-size: 14px; margin: 18px 0 0; }
+  .error { color: var(--error); }
+  footer { color: var(--muted); font-size: 14px; }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>ИИ-репетитор</h1>
+  <p class="lead">Находит ошибку ученика и ведёт к решению, не называя ответа. Qwen3.5-0.8B, дообученная командой, работает на CPU без интернета.</p>
+
+  <div class="card">
+    <div class="examples" id="examples" aria-label="Готовые примеры"></div>
+    <form id="form">
+      <div class="row">
+        <div>
+          <label for="subject">Предмет</label>
+          <select id="subject">
+            <option value="math">математика</option>
+            <option value="physics">физика</option>
+            <option value="chemistry">химия</option>
+            <option value="informatics">информатика</option>
+          </select>
+        </div>
+        <div>
+          <label for="language">Язык ответа</label>
+          <select id="language">
+            <option value="ru">русский</option>
+            <option value="kk">қазақша</option>
+          </select>
+        </div>
+      </div>
+      <label for="task">Задача</label>
+      <textarea id="task" required></textarea>
+      <div class="row">
+        <div>
+          <label for="correct">Верный ответ <small>— видит только репетитор</small></label>
+          <input id="correct" required autocomplete="off">
+        </div>
+        <div>
+          <label for="student">Ответ ученика</label>
+          <input id="student" required autocomplete="off">
+        </div>
+      </div>
+      <button class="primary" type="submit" id="go">Разобрать</button>
+    </form>
+  </div>
+
+  <p class="card error" id="error" role="alert" hidden></p>
+
+  <section class="card result" id="result" aria-live="polite" hidden>
+    <h2>Диагноз</h2>
+    <p class="diagnosis" id="diagnosis"></p>
+    <h2>Шаги к решению</h2>
+    <ol id="hints"></ol>
+    <h2>Проверь себя</h2>
+    <p id="check"></p>
+    <p class="meta" id="meta"></p>
+  </section>
+
+  <footer>Страница отправляет запрос в тот же <code>POST /tutor</code>, который вызывает скрипт жюри.</footer>
+</main>
+<script>
+  // Примеры — записи открытого data/check.csv и пример из ТЗ.
+  const EXAMPLES = [
+    { name: "Производная · ru", subject: "math", language: "ru",
+      task: "Найдите f′(0), если f(x) = (2x − 4)^4.", correct_answer: "−512", student_answer: "−256" },
+    { name: "КПД · ru", subject: "physics", language: "ru",
+      task: "Температура нагревателя идеальной тепловой машины 800 °C, холодильника — 70 °C. Найдите КПД машины. Ответ в процентах, округлите до десятых.",
+      correct_answer: "68", student_answer: "91,2" },
+    { name: "Импликация · kk", subject: "informatics", language: "kk",
+      task: "C → (A ∧ B) өрнегінің ақиқат кестесіндегі неше жол «ақиқат» мәнін береді (айнымалылар саны үшеу)?",
+      correct_answer: "5", student_answer: "1" },
+    { name: "Газ · kk", subject: "chemistry", language: "kk",
+      task: "3 моль газ 50 °C температурада және 50 кПа қысымда қандай көлем алады? Жауабын литрмен, ондыққа дейін дөңгелектеңіз (R = 8,31 Дж/(моль·К)).",
+      correct_answer: "161", student_answer: "67,2" },
+    { name: "Маятник · kk", subject: "physics", language: "kk",
+      task: "Массасы 0,5 кг жүк қатаңдығы 400 Н/м серіппеге ілінген. Тербеліс периодын табыңыз. Жауабын секундпен, жүздікке дейін дөңгелектеңіз.",
+      correct_answer: "0,22", student_answer: "177,72" },
+    { name: "Ученик прав · ru", subject: "chemistry", language: "ru",
+      task: "Для реакции N₂ + 3H₂ → 2NH₃ взяли 54 г N₂ и 32 г H₂. Какая масса аммиака (NH₃) образуется? Ответ в граммах, округлите до десятых.",
+      correct_answer: "65,6", student_answer: "65,6" },
+  ];
+
+  const $ = (id) => document.getElementById(id);
+
+  function fill(example) {
+    $("subject").value = example.subject;
+    $("language").value = example.language;
+    $("task").value = example.task;
+    $("correct").value = example.correct_answer;
+    $("student").value = example.student_answer;
+  }
+
+  for (const example of EXAMPLES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = example.name;
+    button.addEventListener("click", () => fill(example));
+    $("examples").appendChild(button);
+  }
+  fill(EXAMPLES[0]);
+
+  function showAnswer(data, seconds) {
+    $("diagnosis").textContent = data.diagnosis;
+    $("hints").replaceChildren(...data.hint_steps.map((step) => {
+      const item = document.createElement("li");
+      item.textContent = step;
+      return item;
+    }));
+    $("check").textContent = data.check_question;
+    $("meta").textContent = `Ответ за ${seconds.toFixed(1).replace(".", ",")} с`;
+    $("error").hidden = true;
+    $("result").hidden = false;
+  }
+
+  function showError(message) {
+    $("error").textContent = `Сервис не ответил: ${message}`;
+    $("error").hidden = false;
+    $("result").hidden = true;
+  }
+
+  $("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = $("go");
+    go.disabled = true;
+    go.textContent = "Разбираю…";
+    const payload = {
+      subject: $("subject").value, language: $("language").value, task: $("task").value.trim(),
+      correct_answer: $("correct").value.trim(), student_answer: $("student").value.trim(),
+    };
+    const started = performance.now();
+    try {
+      const response = await fetch("/tutor", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      showAnswer(await response.json(), (performance.now() - started) / 1000);
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      go.disabled = false;
+      go.textContent = "Разобрать";
+    }
+  });
+</script>
+</body>
+</html>

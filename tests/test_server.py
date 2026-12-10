@@ -27,3 +27,9 @@ def test_reply_to_numeric_fields_is_complete():
     reply = server.answer(request(correct_answer=5, student_answer=2000))
     assert reply["diagnosis"] and reply["check_question"]
     assert 2 <= len(reply["hint_steps"]) <= 4
+
+
+def test_demo_page_works_offline_and_calls_tutor():
+    page = server.demo_page()
+    assert '<form id="form">' in page and 'fetch("/tutor"' in page
+    assert "http://" not in page and "https://" not in page   # в образе нет интернета

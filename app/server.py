@@ -1,15 +1,19 @@
-"""HTTP-сервис репетитора: POST /tutor.
+"""HTTP-сервис репетитора: POST /tutor, а на GET / — страница для живого демо.
 
 Запуск: uvicorn app.server:app --host 0.0.0.0 --port 8000
 """
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, field_validator
 
 from app.tutor import Tutor
 
 app = FastAPI(title="AI Tutor")
 tutor = Tutor()
+DEMO_PAGE = Path(__file__).with_name("static") / "index.html"
 
 
 class TutorRequest(BaseModel):
@@ -32,6 +36,12 @@ class TutorRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def demo_page():
+    """Форма для живого демо: отправляет POST /tutor и показывает разбор. Работает без интернета."""
+    return DEMO_PAGE.read_text(encoding="utf-8")
 
 
 @app.post("/tutor")
